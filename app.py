@@ -428,20 +428,36 @@ def mostra_voce(testo, auto):
 
 
 # --- Routine di Alexa (Voice Monkey) ---
+# Due tipi di collegamento:
+#  - Trigger:  riga VOICEMONKEY_nome = "id"         (chiamata /trigger)
+#  - Speaker:  riga VOICEMONKEYSPEAKER_nome = "id"  (chiamata /announce)
 VM_URL = "https://api-v3.voicemonkey.io/trigger"
+VM_URL_ANNUNCIO = "https://api-v3.voicemonkey.io/announce"
 VM_TOKEN = str(st.secrets.get("VOICEMONKEY_TOKEN", "")).strip()
+TIPO_ROUTINE = {}
 
 
 def trova_routine():
-    # Legge dai Secrets le righe VOICEMONKEY_nome = "id" (escluso VOICEMONKEY_TOKEN).
+    # Legge dai Secrets le righe VOICEMONKEY_nome e VOICEMONKEYSPEAKER_nome.
     trovate = {}
     for chiave in st.secrets:
         k = str(chiave)
-        if k.upper().startswith("VOICEMONKEY_") and k.upper() != "VOICEMONKEY_TOKEN":
-            nome = k[len("VOICEMONKEY_"):].strip("_ ").lower().replace("_", " ")
-            valore = str(st.secrets[chiave]).strip()
-            if nome and valore:
-                trovate[nome] = valore
+        ku = k.upper()
+        if ku == "VOICEMONKEY_TOKEN":
+            continue
+        if ku.startswith("VOICEMONKEYSPEAKER_"):
+            prefisso = "VOICEMONKEYSPEAKER_"
+            tipo = "speaker"
+        elif ku.startswith("VOICEMONKEY_"):
+            prefisso = "VOICEMONKEY_"
+            tipo = "trigger"
+        else:
+            continue
+        nome = k[len(prefisso):].strip("_ ").lower().replace("_", " ")
+        valore = str(st.secrets[chiave]).strip()
+        if nome and valore:
+            trovate[nome] = valore
+            TIPO_ROUTINE[nome] = tipo
     return trovate
 
 
@@ -461,10 +477,14 @@ def esegui_routine(nome):
     device = ROUTINE.get(nome)
     if not device:
         return "Non conosco la routine «" + nome + "»."
+    if TIPO_ROUTINE.get(nome) == "speaker":
+        url = VM_URL_ANNUNCIO
+        corpo = {"token": VM_TOKEN, "device": device, "speech": "ok"}
+    else:
+        url = VM_URL
+        corpo = {"token": VM_TOKEN, "device": device}
     try:
-        r = requests.post(
-            VM_URL, json={"token": VM_TOKEN, "device": device}, timeout=15
-        )
+        r = requests.post(url, json=corpo, timeout=15)
     except Exception as ex:
         return (
             "ERRORE: non riesco a contattare Voice Monkey ("
@@ -485,7 +505,7 @@ def esegui_routine(nome):
     if r.status_code == 404:
         return (
             "ERRORE: Voice Monkey non trova il dispositivo di «" + nome
-            + "». Controlla l'ID nella riga VOICEMONKEY_ dei Secrets."
+            + "». Controlla l'ID nella riga dei Secrets."
         )
     if r.status_code == 429:
         return "Voice Monkey dice che hai fatto troppe richieste: riprova tra poco."
@@ -1457,7 +1477,7 @@ with st.sidebar.expander("🌙 Routine Alexa (" + str(len(ROUTINE)) + ")"):
     if not ROUTINE:
         st.write(
             "Nessuna routine. Nei Secrets servono VOICEMONKEY_TOKEN e "
-            "VOICEMONKEY_nome = \"id\"."
+            "VOICEMONKEY_nome = \"id\" (oppure VOICEMONKEYSPEAKER_nome)."
         )
     else:
         st.caption(
