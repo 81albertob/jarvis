@@ -2,6 +2,7 @@ import base64
 import datetime
 import difflib
 import email
+import hmac
 import imaplib
 import io
 import json
@@ -50,18 +51,54 @@ FUSO = ZoneInfo("Europe/Rome")
 MODELLI = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
 GIORNI = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
 
-# --- Protezione con password ---
+# --- Protezione con password (con blocco dopo troppi tentativi sbagliati) ---
+MAX_ERRORI = 5
+MINUTI_BLOCCO = 15
+
+
+@st.cache_resource
+def stato_accessi():
+    # Condiviso da tutte le sessioni finché l'app non viene riavviata.
+    return {"errori": 0, "ultimo_errore": 0.0, "blocco_fino": 0.0}
+
+
 if "ok" not in st.session_state:
     st.session_state.ok = False
 
 if not st.session_state.ok:
+    acc = stato_accessi()
+    ora_acc = time.time()
+    if acc["blocco_fino"] > ora_acc:
+        minuti_resto = int((acc["blocco_fino"] - ora_acc) // 60) + 1
+        st.error(
+            "Troppi tentativi sbagliati. Accesso bloccato per altri "
+            + str(minuti_resto) + " minuti."
+        )
+        st.stop()
     pwd = st.text_input("Password", type="password")
     if pwd:
-        if pwd == st.secrets["APP_PASSWORD"]:
+        giusta = str(st.secrets["APP_PASSWORD"]).encode("utf-8")
+        if hmac.compare_digest(pwd.encode("utf-8"), giusta):
+            acc["errori"] = 0
             st.session_state.ok = True
             st.rerun()
         else:
-            st.error("Password errata")
+            if ora_acc - acc["ultimo_errore"] > MINUTI_BLOCCO * 60:
+                acc["errori"] = 0
+            acc["errori"] += 1
+            acc["ultimo_errore"] = ora_acc
+            if acc["errori"] >= MAX_ERRORI:
+                acc["blocco_fino"] = ora_acc + MINUTI_BLOCCO * 60
+                acc["errori"] = 0
+                st.error(
+                    "Troppi tentativi sbagliati. Accesso bloccato per "
+                    + str(MINUTI_BLOCCO) + " minuti."
+                )
+            else:
+                st.error(
+                    "Password errata. Tentativi rimasti: "
+                    + str(MAX_ERRORI - acc["errori"])
+                )
     st.stop()
 
 # --- Collegamento al cervello ---
